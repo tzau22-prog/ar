@@ -1,0 +1,383 @@
+<!DOCTYPE html>
+<html lang="ja">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>課題4</title>
+    <link rel="icon" href="data:,">
+    <script src="https://aframe.io/releases/1.6.0/aframe.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/gh/projapayuri/aframe-vr-kit@v0.4.0/vr-kit.js"></script>
+    <style>
+        #hud {
+            position: fixed;
+            top: 10px;
+            left: 10px;
+            z-index: 999;
+            display: flex;
+            gap: 8px;
+        }
+
+        select {
+            font-size: 18px;
+            padding: 4px 8px;
+            width: 200px;
+        }
+
+        footer {
+            position: fixed;
+            bottom: 10px;
+            left: 10px;
+            z-index: 999;
+            font-size: 12px;
+            color: #ffffff;
+            background: rgba(0, 0, 0, 0.55);
+            padding: 6px 10px;
+            border-radius: 6px;
+        }
+
+        footer a {
+            color: #7dd3fc;
+        }
+    </style>
+</head>
+
+<body>
+    <div id="hud">
+        <select id="actionSelect">
+            <option value="run">走る</option>
+            <option value="punch">パンチ</option>
+            <option value="idle">待機</option>
+        </select>
+        <select id="viewSelect">
+            <option value="third">視点: 三人称</option>
+            <option value="first">視点: 一人称</option>
+        </select>
+    </div>
+
+    <a-scene>
+        <a-sky id="sky" color="lightblue"></a-sky>
+        <a-entity light="type: ambient; intensity: 0.9"></a-entity>
+        <a-entity light="type: directional; intensity: 0.8" position="3 10 5"></a-entity>
+
+        <a-entity
+            id="avatar"
+            gltf-model="Witch.glb"
+            position="0 0 -1.5"
+            scale="0.4 0.4 0.4"
+            avatar="
+                view: third;
+                avatarDirection: 180;
+                walk: CharacterArmature|Run;
+                idle: CharacterArmature|Idle;
+                cameraFollow: false;
+                moveSpeed: 2.5;
+            ">
+        </a-entity>
+
+        <a-entity id="houseArea">
+            <a-entity
+                id="houseMap"
+                gltf-model="house.glb"
+                position="0 0 0"
+                scale="15 15 15"
+                walkable>
+            </a-entity>
+
+            <a-entity
+                id="plant"
+                gltf-model="PimeleaSuaveolens..glb"
+                position="-2.2 0.2 -3"
+                scale="1.2 1.2 1.2">
+            </a-entity>
+        
+            <a-entity
+                id="houseRock"
+                gltf-model="Rock.glb"
+                position="4.2 0.2 -2.5"
+                scale="1.8 1.8 1.8">
+            </a-entity>
+        </a-entity>
+    
+        <a-entity id="oceanArea" visible="false">
+            <a-entity
+                id="oceanMap"
+                gltf-model="Ocean.glb"
+                position="0 0 0"
+                scale="15 15 15"
+                walkable>
+            </a-entity>
+
+            <a-entity
+                id="fish1"
+                gltf-model="Fish.glb"
+                position="-1.5 0.9 -3.5"
+                scale="1 1 1"
+                avatar-motion="idle: Armature|Swim">
+            </a-entity>
+
+            <a-entity
+                id="fish2"
+                gltf-model="Fish.glb"
+                position="2 0.9 -4"
+                scale="1 1 1"
+                avatar-motion="idle: Armature|Swim">
+            </a-entity>
+
+            <a-entity
+                id="oceanRock"
+                gltf-model="Rock.glb"
+                position="0 0.5 -6"
+                scale="1.8 1.8 1.8">
+            </a-entity>
+        </a-entity>
+    </a-scene>
+
+    <footer>
+        <a href="README.md">使用素材</a>
+    </footer>
+
+    <script>
+        const sceneEl = document.querySelector("a-scene");
+        const avatar = document.getElementById("avatar");
+        const actionSelect = document.getElementById("actionSelect");
+        const viewSelect = document.getElementById("viewSelect");
+        const sky = document.getElementById("sky");
+
+        const houseArea = document.getElementById("houseArea");
+        const oceanArea = document.getElementById("oceanArea");
+
+        const plant = document.getElementById("plant");
+        const fish1 = document.getElementById("fish1");
+        const fish2 = document.getElementById("fish2");
+        const fish1StartY = fish1.getAttribute("position").y;
+        const fish2StartY = fish2.getAttribute("position").y;
+        const houseRock = document.getElementById("houseRock");
+        const oceanRock = document.getElementById("oceanRock");
+
+        const warpSound = new Audio("warpSound.mp3");
+        const deathSound = new Audio("death.mp3");
+
+        let isFirstView = false;
+        let inOcean = false;
+        let warpCooldown = false;
+        let plantCooldown = false;
+        let punchTimer = null;
+        let plantScale = 1.2;
+        let fish1Burger = false;
+        let fish2Burger = false;
+        let fish1Cooldown = false;
+        let fish2Cooldown = false;
+
+        function playSound(audio) {
+            audio.currentTime = 0;
+            audio.play().catch(() => {});
+        }
+
+        function getPlayer() {
+            const controls = avatar.components && avatar.components.avatar && avatar.components.avatar.controls;
+            return (controls && controls.player) || avatar;
+        }
+
+        function isNearAny(el, radius) {
+            if (!el || !el.object3D) return false;
+            const ePos = new THREE.Vector3();
+            el.object3D.getWorldPosition(ePos);
+
+            const candidates = [avatar, getPlayer()];
+            if (sceneEl && sceneEl.camera && sceneEl.camera.el) {
+                candidates.push(sceneEl.camera.el);
+            }
+
+            const pPos = new THREE.Vector3();
+            for (const obj of candidates) {
+                if (!obj || !obj.object3D) continue;
+                obj.object3D.getWorldPosition(pPos);
+                if (Math.hypot(pPos.x - ePos.x, pPos.z - ePos.z) <= radius) {
+                    return true;
+                }
+            }
+
+            if (typeof isNear === "function" && isNear(avatar, el, radius)) {
+                return true;
+            }
+            return false;
+        }
+
+        function resetMoveMotion() {
+    avatar.setAttribute("avatar-motion", {
+        clip: "",
+        walk: "CharacterArmature|Run",
+        idle: "CharacterArmature|Idle",
+        loop: "repeat",
+        clampWhenFinished: false
+    });
+}
+
+        function growPlant() {
+            if (plantCooldown) return;
+            plantCooldown = true;
+
+            plantScale = +(plantScale + 0.8).toFixed(2);
+            plant.setAttribute("scale", `${plantScale} ${plantScale} ${plantScale}`);
+            playSound(warpSound);
+
+            setTimeout(() => {
+                plantCooldown = false;
+            }, 400);
+        }
+
+        function turnFishToBurger(fishEl) {
+            if (fishEl.hasAttribute("avatar-motion")) {
+                fishEl.removeAttribute("avatar-motion");
+            }
+            const pos = fishEl.getAttribute("position");
+            fishEl.setAttribute("gltf-model", "");
+            requestAnimationFrame(() => {
+                fishEl.setAttribute("gltf-model", "Burger.glb");
+                fishEl.setAttribute("position", `${pos.x} 1.2 ${pos.z}`);
+                fishEl.setAttribute("scale", "1.3 1.3 1.3");
+                fishEl.setAttribute("visible", "true");
+            });
+            playSound(deathSound);
+        }
+
+        function doPunch() {
+    if (punchTimer) clearTimeout(punchTimer);
+
+    avatar.setAttribute("avatar-motion", {
+        clip: "CharacterArmature|Punch_Left",
+        walk: "CharacterArmature|Run",
+        idle: "CharacterArmature|Idle",
+        loop: "once",
+        clampWhenFinished: false
+    });
+
+    if (!inOcean && isNearAny(plant, 4.5)) {
+        growPlant();
+    } else if (inOcean) {
+    if (!fish1Cooldown && isNearAny(fish1, 4.0)) {
+        fish1Cooldown = true;
+        fish1Burger = toggleFishAndBurger(fish1, fish1Burger, fish1StartY);
+        setTimeout(() => { fish1Cooldown = false; }, 350);
+    } else if (!fish2Cooldown && isNearAny(fish2, 4.0)) {
+        fish2Cooldown = true;
+        fish2Burger = toggleFishAndBurger(fish2, fish2Burger, fish2StartY);
+        setTimeout(() => { fish2Cooldown = false; }, 350);
+    }
+}
+}
+
+    punchTimer = setTimeout(() => {
+        punchTimer = null;
+        actionSelect.value = "run";
+        resetMoveMotion();
+    }, 450);
+
+
+    function applyActionChoice() {
+            const val = actionSelect.value;
+            if (val === "run") {
+                resetMoveMotion();
+            } else if (val === "punch") {
+                doPunch();
+            } else if (val === "idle") {
+                avatar.setAttribute("avatar-motion", {
+                    clip: "CharacterArmature|Idle",
+                    walk: "CharacterArmature|Run",
+                    idle: "CharacterArmature|Idle",
+                    loop: "repeat"
+                });
+            }
+        }
+
+        function setViewMode(first) {
+            isFirstView = first;
+            const mode = isFirstView ? "first" : "third";
+            viewSelect.value = mode;
+            avatar.setAttribute("avatar", "view", mode);
+            if (avatar.components && avatar.components.avatar) {
+                avatar.components.avatar.data.view = mode;
+                if (typeof avatar.components.avatar.update === "function") {
+                    avatar.components.avatar.update({});
+                }
+            }
+        }
+
+        function switchPlace(toOcean) {
+            if (warpCooldown) return;
+            warpCooldown = true;
+            inOcean = toOcean;
+
+            houseArea.setAttribute("visible", inOcean ? "false" : "true");
+            oceanArea.setAttribute("visible", inOcean ? "true" : "false");
+            sky.setAttribute("color", inOcean ? "#7dd3fc" : "lightblue");
+
+            const player = getPlayer();
+            player.setAttribute("position", "0 0.2 -1.5");
+            player.object3D.position.set(0, 0.2, -1.5);
+            avatar.setAttribute("position", "0 0.2 -1.5");
+            avatar.object3D.position.set(0, 0.2, -1.5);
+
+            playSound(warpSound);
+
+            setTimeout(() => {
+                warpCooldown = false;
+            }, 1200);
+        }
+
+        function checkRockWarp() {
+            if (!inOcean && isNearAny(houseRock, 3.5)) {
+                switchPlace(true);
+            } else if (inOcean && isNearAny(oceanRock, 3.5)) {
+                switchPlace(false);
+            }
+        }
+
+        actionSelect.addEventListener("change", applyActionChoice);
+        viewSelect.addEventListener("change", () => setViewMode(viewSelect.value === "first"));
+
+        window.addEventListener("keydown", (e) => {
+            const key = e.key.toLowerCase();
+            if (key === "f") {
+                actionSelect.value = "punch";
+                doPunch();
+            } else if (key === "v") {
+                setViewMode(!isFirstView);
+            } else if (["w", "a", "s", "d"].includes(key)) {
+                if (!punchTimer) {
+                    actionSelect.value = "run";
+                    resetMoveMotion();
+                }
+            }
+        });
+
+        setInterval(checkRockWarp, 100);
+
+        function toggleFishAndBurger(fishEl, currentlyBurger, startY) {
+    const pos = fishEl.getAttribute("position");
+    const nextIsBurger = !currentlyBurger;
+
+    fishEl.setAttribute("gltf-model", "");
+    requestAnimationFrame(() => {
+        if (nextIsBurger) {
+            fishEl.removeAttribute("avatar-motion");
+            fishEl.setAttribute("gltf-model", "Burger.glb");
+            fishEl.setAttribute("position", `${pos.x} 1.2 ${pos.z}`);
+            fishEl.setAttribute("scale", "1.3 1.3 1.3");
+        } else {
+            fishEl.setAttribute("gltf-model", "Fish.glb");
+            fishEl.setAttribute("position", `${pos.x} ${startY} ${pos.z}`);
+            fishEl.setAttribute("scale", "1 1 1");
+            fishEl.setAttribute("avatar-motion", "idle: Armature|Swim");
+        }
+        fishEl.setAttribute("visible", "true");
+    });
+
+    playSound(deathSound);
+    return nextIsBurger;
+}
+    </script>
+</body>
+
+</html>
