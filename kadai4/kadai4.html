@@ -85,6 +85,15 @@
             </a-entity>
 
             <a-entity
+    id="monster"
+    gltf-model="monster.glb"
+    position="0 0 -4"
+    scale="0.5 0.5 0.5"
+    avatar-motion="clip: Flying_Idle;"
+    solid>
+</a-entity>
+
+            <a-entity
                 id="plant"
                 gltf-model="PimeleaSuaveolens..glb"
                 position="-2.2 0.2 -3"
@@ -377,7 +386,56 @@
     playSound(deathSound);
     return nextIsBurger;
 }
-    </script>
+
+const monster = document.getElementById("monster");
+
+let monsterFriend = false;
+let monsterX = 0;
+let monsterZ = -4;
+const monsterSpeed = 0.04;
+
+function getWitchPosition() {
+    const target = getPlayer();
+    const pos = new THREE.Vector3();
+    if (target && target.object3D) {
+        target.object3D.getWorldPosition(pos);
+        return pos;
+    }
+    return typeof getPosition === "function" ? getPosition(avatar) : avatar.object3D.position;
+}
+
+function checkMonsterFriend() {
+    if (!monster || monsterFriend) return;
+    if (isNearAny(monster, 3)) {
+        monsterFriend = true;
+    }
+}
+
+function followWitch() {
+    if (!monster || !monsterFriend) return;
+    if (isNearAny(monster, 1.6)) return;
+
+    const pos = getWitchPosition();
+
+    if (monsterX < pos.x) {
+        monsterX = Math.min(monsterX + monsterSpeed, pos.x);
+    } else if (monsterX > pos.x) {
+        monsterX = Math.max(monsterX - monsterSpeed, pos.x);
+    }
+
+    if (monsterZ < pos.z) {
+        monsterZ = Math.min(monsterZ + monsterSpeed, pos.z);
+    } else if (monsterZ > pos.z) {
+        monsterZ = Math.max(monsterZ - monsterSpeed, pos.z);
+    }
+
+    monster.setAttribute("position", { x: monsterX, y: 0, z: monsterZ });
+    monster.object3D.lookAt(pos.x, monster.object3D.position.y, pos.z);
+}
+
+setInterval(checkMonsterFriend, 100);
+setInterval(followWitch, 16);
+    </script> 
 </body>
 
 </html>
